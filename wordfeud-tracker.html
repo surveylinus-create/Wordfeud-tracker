@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wordfeud tile tracker</title>
+<meta name="claude:search" content="A tile tracker for Dutch Wordfeud. You upload a phone screenshot that the page reads by itself, or type the letters on the 15 by 15 board and your own rack, and it shows which letters are still unseen, split between the bag and the opponent's rack. Also known as a letter counter or tile counter for Wordfeud Nederlands.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap">
+<style>
+/* Layout: summary and unseen letters first, then the board editor; one column on phones, two on wide screens. */
+:root {
+  --bg: #F8F6F6;
+  --fg: #1D1D1B;
+  --card: #FFFFFF;
+  --muted: #E6E6E6;
+  --muted-fg: #666666;
+  --border: rgba(0,0,0,0.12);
+  --orange: #FF4800;
+  --on-orange: #FFFFFF;
+  --accent: #3231CD;
+  --bad: #CC016F;
+  --sans: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --mono: "Space Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0C0C0B; --fg: #F8F6F6; --card: #1A1A18; --muted: #232321;
+    --muted-fg: #A8A8A4; --border: rgba(255,255,255,0.16);
+    --on-orange: #1D1D1B; --accent: #B780FF; --bad: #FF5FB0;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0C0C0B; --fg: #F8F6F6; --card: #1A1A18; --muted: #232321;
+  --muted-fg: #A8A8A4; --border: rgba(255,255,255,0.16);
+  --on-orange: #1D1D1B; --accent: #B780FF; --bad: #FF5FB0;
+}
+* { box-sizing: border-box; }
+html { -webkit-font-smoothing: antialiased; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--sans); line-height: 1.45; }
+main { max-width: 1080px; margin: 0 auto; padding: 24px 16px 48px; display: grid; gap: 24px; }
+@media (min-width: 900px) { main { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; }
+  header { grid-column: 1 / -1; } }
+h1 { font-size: 1.6rem; font-weight: 700; text-transform: uppercase; letter-spacing: -0.01em; line-height: 1.06; margin: 4px 0 0; text-wrap: balance; }
+h2 { font-size: 1rem; font-weight: 600; text-transform: uppercase; letter-spacing: -0.01em; margin: 0; }
+.eyebrow { font-family: var(--mono); text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.75rem; color: var(--muted-fg); }
+section { display: grid; gap: 14px; min-width: 0; }
+.panel { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; display: grid; gap: 14px; }
+.stats { display: flex; flex-wrap: wrap; gap: 20px; }
+.stat b { display: block; font-size: 2rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.stat.main b { color: var(--orange); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: flex; align-items: baseline; gap: 4px; border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-weight: 600; background: var(--bg); }
+.chip small { font-family: var(--mono); font-weight: 400; font-size: 0.75rem; color: var(--muted-fg); }
+.chip.gone { opacity: 0.35; font-weight: 400; }
+.chip.over { border-color: var(--bad); color: var(--bad); }
+.chip.over small { color: var(--bad); }
+.string { font-family: var(--mono); font-size: 1.05rem; letter-spacing: 0.12em; overflow-wrap: anywhere; }
+.warn { color: var(--bad); margin: 0; font-size: 0.9rem; }
+.hint { color: var(--muted-fg); margin: 0; font-size: 0.9rem; max-width: 65ch; }
+label { font-weight: 500; display: grid; gap: 6px; }
+#rack { font: 600 1.1rem var(--mono); letter-spacing: 0.2em; text-transform: uppercase; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); width: 100%; max-width: 16em; }
+.board { display: grid; grid-template-columns: repeat(15, minmax(0, 1fr)); gap: 2px; max-width: 560px; }
+.board input { aspect-ratio: 1; width: 100%; min-width: 0; padding: 0; border: 1px solid var(--border); border-radius: 3px; background: var(--muted); color: var(--fg); font: 600 16px var(--sans); text-align: center; text-transform: uppercase; caret-color: transparent; }
+.board input.filled { background: var(--card); border-color: var(--fg); }
+.board input.blank { border: 2px dashed var(--accent); color: var(--accent); }
+.board input.unsure { box-shadow: inset 0 0 0 2px var(--orange); }
+.board input.cur { outline: 2px solid var(--orange); outline-offset: 1px; z-index: 1; position: relative; }
+@media (max-width: 480px) { .board { gap: 1px; } .board input { font-size: 13px; border-radius: 2px; } }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button { font: 500 0.9rem var(--sans); border-radius: 999px; padding: 8px 16px; border: 1px solid var(--border); background: transparent; color: var(--fg); cursor: pointer; }
+button:hover { background: var(--muted); }
+button.primary { background: var(--orange); color: var(--on-orange); border-color: var(--orange); }
+button[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="eyebrow">Wordfeud · Nederlands · 104 tiles</div>
+    <h1>Wordfeud tile tracker</h1>
+  </header>
+
+  <section aria-live="polite">
+    <div class="panel">
+      <h2>Letters you haven't seen</h2>
+      <div class="stats">
+        <div class="stat main"><b id="nUnseen">0</b>unseen</div>
+        <div class="stat"><b id="nBag">0</b>in the bag</div>
+        <div class="stat"><b id="nOpp">0</b>on opponent's rack</div>
+      </div>
+      <div class="string" id="unseenStr"></div>
+      <p class="warn" id="warn" hidden></p>
+      <div class="chips" id="chips"></div>
+      <p class="hint">Unseen letters are the full Dutch set minus the board and your rack. The opponent holds up to 7 of them and the rest are in the bag. Once the bag is empty, the unseen letters are exactly the opponent's rack.</p>
+    </div>
+  </section>
+
+  <section>
+    <div class="panel" id="scanPanel">
+      <h2>Read a screenshot</h2>
+      <label for="shot">Screenshot of your game
+        <input id="shot" type="file" accept="image/*">
+      </label>
+      <div class="row">
+        <button id="undo" type="button" hidden>Undo, put my board back</button>
+      </div>
+      <p class="hint" id="scanStatus">Choose a full phone screenshot of the game, or copy one and paste it here with Ctrl+V. The page reads the board and your rack itself, on this device, and replaces the board below.</p>
+    </div>
+    <div class="panel">
+      <label for="rack">Your rack (use ? for a blank)
+        <input id="rack" maxlength="7" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      </label>
+    </div>
+    <div class="panel">
+      <h2>Board</h2>
+      <div class="row">
+        <button id="dir" type="button">Typing direction: →</button>
+        <button id="blank" type="button" aria-pressed="false">Blank tile on/off</button>
+        <button id="clear" type="button">Clear board</button>
+      </div>
+      <div class="board" id="board"></div>
+      <p class="hint">Tap a square and type. The cursor moves on in the typing direction, arrow keys move it, and Backspace deletes. A tile played as a blank (no points in its corner) gets a dashed border: select it and press “Blank tile on/off”.</p>
+    </div>
+  </section>
+</main>
+
+<script>
+// Dutch Wordfeud letter distribution (104 tiles including 2 blanks).
+const DIST = {A:7,B:2,C:2,D:5,E:18,F:2,G:3,H:2,I:4,J:2,K:3,L:3,M:3,N:11,O:6,P:2,Q:1,R:5,S:5,T:5,U:3,V:2,W:2,X:1,Y:1,Z:2,'?':2};
+const KEY = 'wordfeud-tracker-v1';
+// Example: the game from the screenshot. Lowercase = played as a blank.
+const EXAMPLE = [
+  "....B..........", "....L....G.....", "..ZWEEF..R.....", ".MeER..K.A.....",
+  "A...DEDAINS....", "A..MEXENDEN....", "R..I..CO.NA.H..", "D.SCAlAS..K.E.K",
+  "E...L.......GER", "N...O....B...HI", "DEPTE....OS...J", "..I.SLURVEN..ZN",
+  "..J.......O.YO.", "..P.......E.EG.", ".....TWEETTEN.."
+].join('').split('').map(c => c === '.' ? '' : c);
+
+let state = { board: EXAMPLE.slice(), rack: 'FMU', down: false };
+let cur = -1, unsure = new Set();
+const $ = id => document.getElementById(id);
+const cells = [];
+
+// Pure: counts what is left given board cells and rack string.
+function remaining(board, rack) {
+  const left = { ...DIST };
+  for (const c of board) {
+    if (!c) continue;
+    left[c === c.toLowerCase() ? '?' : c]--;
+  }
+  for (const c of rack.toUpperCase()) if (c in left) left[c]--;
+  return left;
+}
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+}
+
+function render() {
+  state.board.forEach((c, i) => {
+    const el = cells[i];
+    el.value = c.toUpperCase();
+    el.className = (c ? 'filled ' : '') + (c && c === c.toLowerCase() ? 'blank ' : '') + (unsure.has(i) ? 'unsure ' : '') + (i === cur ? 'cur' : '');
+  });
+  $('dir').textContent = 'Typing direction: ' + (state.down ? '↓' : '→');
+  const c = cur >= 0 ? state.board[cur] : '';
+  $('blank').setAttribute('aria-pressed', String(!!c && c === c.toLowerCase()));
+
+  const left = remaining(state.board, state.rack);
+  const over = [], chips = [];
+  let unseen = 0, str = '';
+  for (const k of Object.keys(DIST)) {
+    const n = left[k], name = k === '?' ? 'blank' : k;
+    if (n < 0) over.push(name + ' (' + (-n) + ' too many)');
+    if (n > 0) { unseen += n; str += (k).repeat(n) + ' '; }
+    chips.push('<span class="chip ' + (n < 0 ? 'over' : n === 0 ? 'gone' : '') + '">' + name + '<small>' + n + '/' + DIST[k] + '</small></span>');
+  }
+  $('chips').innerHTML = chips.join('');
+  $('unseenStr').textContent = str.trim() || 'Nothing left';
+  $('nUnseen').textContent = unseen;
+  $('nBag').textContent = Math.max(0, unseen - 7);
+  $('nOpp').textContent = Math.min(7, unseen);
+  $('warn').hidden = !over.length;
+  $('warn').textContent = over.length ? 'More tiles entered than exist: ' + over.join(', ') + '. One of them is probably a blank, or there is a typo.' : '';
+}
+
+function move(i, back) {
+  const step = (state.down ? 15 : 1) * (back ? -1 : 1);
+  const n = i + step;
+  if (n < 0 || n > 224) return i;
+  if (!state.down && Math.floor(n / 15) !== Math.floor(i / 15)) return i;
+  return n;
+}
+function select(i) { cur = i; cells[i].focus(); render(); }
+
+function build() {
+  const board = $('board');
+  for (let i = 0; i < 225; i++) {
+    const el = document.createElement('input');
+    el.id = 'c' + i; el.maxLength = 2; el.autocomplete = 'off'; el.spellcheck = false;
+    el.setAttribute('autocapitalize', 'characters');
+    el.setAttribute('aria-label', 'Row ' + (Math.floor(i / 15) + 1) + ', column ' + (i % 15 + 1));
+    el.addEventListener('focus', () => { cur = i; render(); });
+    el.addEventListener('input', () => {
+      const ch = el.value.slice(-1).toUpperCase();
+      unsure.delete(i);
+      if (/^[A-Z]$/.test(ch)) { state.board[i] = ch; cur = move(i); cells[cur].focus(); }
+      else if (!el.value) state.board[i] = '';
+      save(); render();
+    });
+    el.addEventListener('keydown', e => {
+      const arrows = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -15, ArrowDown: 15 };
+      if (e.key in arrows) {
+        e.preventDefault();
+        const n = i + arrows[e.key];
+        if (n >= 0 && n < 225 && (Math.abs(arrows[e.key]) === 15 || Math.floor(n / 15) === Math.floor(i / 15))) select(n);
+      } else if (e.key === 'Backspace' && !state.board[i]) {
+        e.preventDefault();
+        const p = move(i, true); state.board[p] = ''; save(); select(p);
+      }
+    });
+    cells.push(el); board.appendChild(el);
+  }
+  $('rack').addEventListener('input', e => {
+    state.rack = e.target.value.toUpperCase().replace(/[^A-Z?]/g, '');
+    e.target.value = state.rack; save(); render();
+  });
+  $('dir').addEventListener('click', () => { state.down = !state.down; save(); render(); if (cur >= 0) cells[cur].focus(); });
+  $('blank').addEventListener('click', () => {
+    if (cur < 0 || !state.board[cur]) return;
+    const c = state.board[cur];
+    state.board[cur] = c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase();
+    save(); render(); cells[cur].focus();
+  });
+  let armed = false;
+  $('clear').addEventListener('click', e => {
+    if (!armed) { armed = true; e.target.textContent = 'Click again to clear'; e.target.classList.add('primary');
+      setTimeout(() => { armed = false; e.target.textContent = 'Clear board'; e.target.classList.remove('primary'); }, 3000); return; }
+    armed = false; e.target.textContent = 'Clear board'; e.target.classList.remove('primary');
+    state.board = Array(225).fill(''); state.rack = ''; $('rack').value = ''; cur = -1; save(); render();
+  });
+}
+
+function start(data) {
+  let s = data && data.board ? data : null;
+  if (!s) { try { s = JSON.parse(localStorage.getItem(KEY)); } catch (e) {} }
+  if (s && Array.isArray(s.board) && s.board.length === 225) state = { board: s.board, rack: s.rack || '', down: !!s.down };
+  build();
+  $('rack').value = state.rack;
+  render();
+}
+// --- Screenshot reading: plain pixel processing on this device, no AI. ---
+// Letter shapes, 16x16, one hex digit per pixel. Q is drawn from the O shape and has not been seen on a real board.
+const TPL_HEX = {"A":"0000008fe1000000000000dff6000000000003fceb000000000007f6be10000000000cf18f50000000002fb02fa0000000006f600df100000000af2008f400000001ec2226fa00000006fffffffe2000000cf88888cf6000002fd000004fb000006f8000001ef10000cf4000000af40003fe10000005fa000cf900000002ed00","B":"00fffffffda5000000ff844449ff400000ff5000009f900000ff5000002fa00000ff5000002fa00000ff5000009f500000ff84446bf9000000fffffffd60000000ff855558ee300000ff5000002fb00000ff5000000ff00000ff5000000ff00000ff5000002fc00000ff500004df900000fffffffffd100000ffffffdb620000","C":"0000049bdfeb950000008ffd888df4000008ff8000002000000ff80000000000006fd0000000000000df60000000000000ff40000000000000ff20000000000000ff20000000000000ff60000000000000af800000000000006ff00000000000000ffb00000000000004ffb20002600000004fffebfff0000000029bfdbb6000","D":"00ffffffb820000000ff6336eff4000000ff20000bfe100000ff200000cf800000ff2000005fc00000ff2000001fe00000ff2000000cf30000ff2000000cf90000ff2000000cf50000ff2000001ef00000ff2000005fd00000ff200000af800000ff200008ff200000ff20029ff7000000fffffffe60000000ffffdb72000000","E":"000effffffffe000000ff42222221000000ff20000000000000ff20000000000000ff20000000000000ff20000000000000ff76666661000000fffffffff2000000ff63333330000000ff20000000000000ff20000000000000ff20000000000000ff20000000000000ff30000000000000ffeeeeeeed000000dffffffffd000","F":"000ffffffffff000000ff80000000000000ff80000000000000ff40000000000000ff40000000000000ff80000000000000ff80000000000000ffb8888880000000ffcaaaaaa0000000ff40000000000000ff80000000000000ff40000000000000ff40000000000000ff80000000000000ff80000000000000ff40000000000","G":"0000049dffea300000004ff9888f40000001ff40000000000009f80000000000000ff30000000000008fe0000000000000ffa0000000000000ffa0003aaaa00000ffa0007ffff00000cfd000001ff000005ff100000ff000000ef500000ff0000006fb00000ff0000001cfa3002ff00000001dfffffff0000000018fffc81000","H":"008f8000000be000008f9000000bf000008f9000000bf000008f9000000bf000008f9000000bf000008f9000000bf000008fb000000df000008ffffffffff00000ffc555555ff00000ff9000000df00000ff9000000df00000ff9000000ff00000ff9000000df00000ff9000000bf00000ff9000000bf00000bf9000000bf000","I":"000deefffeec00000000002fc00000000000000fb00000000000000fb00000000000000fb00000000000000fb00000000000000fb00000000000000fb00000000000002fb00000000000002fb00000000000002fb00000000000002fb00000000000002fb00000000000002fb00000000004789fe8840000000ffffffffe0000","J":"00000000008ff00000000000008ff00000000000008ff00000000000008ff00000000000008ff00000000000008ff00000000000008ff00000000000008ff00000000000008ff00000000000008ff00000000000008ff00000000000009ff0000000000000ffb000000410002bfb0000000ffdbdfff40000000beffff8000000","K":"00df900001bf600000ff90000bf8000000ff90008fb0000000ff9003ec10000000ff901ee300000000ff90bf5000000000ff98fb0000000000ffeffc1000000000ffe69fa000000000ffa00bf500000000ff9003ff30000000ff90009fa0000000ff90001ff4000000ff900005fe100000ff900000cf800000af8000001ed000","L":"000ff40000000000000ff40000000000000ff40000000000000ff40000000000000ff40000000000000ff40000000000000ff40000000000000ff40000000000000ff40000000000000ff40000000000000ff40000000000000ff40000000000000ff40000000000000ff40000000000000ffdbbbbbb6000000fffffffff8000","M":"00bff10000afff0000bdf80000ffff0000b8f80002fbfb0000bd8f0008f4f80000bf8f0008f4f80000bf0f800d98fb0000bf0f800f88ff0000df0d903f48ff0000ff08f05f08ff0000ff06f28908ff0000ff00f8a808ff0000ff00d8a608ff0000ff008ff008ff0000ff008fe008ff0000ff000fa008ff0000bd000b8004f800","N":"00efe500000fe00000fffc00000ff00000ffef30000ff00000ff5fb0000ff00000ff39f4000ff00000ff32fb000ff00000ff30af200ff00000ff303f700ff00000ff3009d00ff00000ff4002f50ff00000ff4000bc0ff00000ff40006f5df00000ff40002fdef00000ff40000afff00000ff400003fff00000ff400000aff000","O":"00016ceffd8100000007fd734bfd1000002ee30001af6000007f9000003fb00000af5000000ef00000df2000000bf60000ee20000009fb0000fd20000008ff0000fd20000009fe0000df20000009f90000df2000000df400008f8000001fe000005fc100007fa000000cf81004ee20000004dffacfe60000000029dfed400000","P":"00fffffffe93000000ffb0004bff200000ff800000bf800000ff8000008ff00000ff8000008ff00000ff8000008fb00000ff800000bf800000ffb0004bfb000000fffffffb80000000fff4420000000000fff0000000000000fff0000000000000fff0000000000000fff0000000000000ffd0000000000000ffb00000000000","Q":"00016ceffd8100000007fd734bfd1000002ee30001af600000af5000000ef00000df2000000bf60000ee20000009fb0000fd20000008ff0000df20000009f90000df2000000df400008f8000001fe000005fc100ff7fa0000004dffacff60000000029dfedff000000000000000ff000000000000000ff000000000000000ff0","R":"00ffffedd930000000ff93339fe2000000ff80000afb000000ff800004fe000000ff800002ff000000ff800006fd000000ff80000bf6000000ffa555bfa0000000ffeddfe400000000ff8007f600000000ff8000dd20000000ff80008f80000000ff80002fe2000000ff800009fc000000ff800002df500000df6000007dc000","S":"00006aceedca30000009ff8888cf2000005ef30000010000009fb00000000000009fb10000000000002df700000000000003dfd71000000000002bffe610000000000049efd610000000000018ef500000000000006fc00000000000003ff00000000000005fb0000085100004df600000fffda9cff91000005aeffffb500000","T":"00effffffffffb000046666fe66664000000000fe00000000000000fe00000000000000fe00000000000000fe00000000000000fe00000000000000fe00000000000000fe00000000000000fe00000000000000fe00000000000000fe00000000000000fe00000000000000fe00000000000000fe00000000000000fe0000000","U":"00ac5000000cf00000ff8000000ff00000ff8000000ff00000ff8000000ff00000ff8000000ff00000ff8000000ff00000ff8000000ff00000ff8000000ff00000ff8000000ff00000ff8000000ff00000ff8000000ff00000ff8000004ff000008ff00000bfb000000bfb4008ff40000004bffffff40000000008bff8400000","V":"05a800000000ac0000ff00000008fb0000bf8000000ff800004fb000000ff000000ff000008f80000008f80000bf80000008f80000ff00000000ff0008fb00000000af800cf3000000000ff03fb0000000000ff05f800000000008f88f400000000004f8af000000000000ffc80000000000008ff00000000000000fc0000000","W":"0fe0000000008ff00bf2000000008fb008f4000000008f4008f6000000008f0008f800000000bf0002f8000fb000ff0000f9008ff000fb0000ff008ba600f80000cf00f89903f800008f08f05f08f600008f48f03f48f000006f8f900f88f000002f8f8009d8f000000fdf0006ff9000000dfd0000ff80000009f80000df8000","X":"005f5000003cc000000cf00000bf50000005fb0004fb00000000ff400ff4000000004fb08f80000000000bfbff000000000004fff40000000000008ff0000000000005fffa00000000000ff0bf8000000000bf404ff000000003fb000bf800000008f40004ff3000000fb000008f8000008f0000000fc00000fa00000004ff00","Y":"00cd00000003fa00004f4000000bf000000cb000004f80000008f80000bf30000003ff0004fb00000000bf400bf4000000004ff04fb00000000008f8ff000000000000cff50000000000008ff00000000000008ff00000000000008ff00000000000008ff00000000000008ff00000000000008ff00000000000004ff0000000","Z":"00bffffffffff00000000000004fc0000000000000df30000000000008f80000000000001fd2000000000000cf20000000000006f80000000000002fe0000000000001cf40000000000008f80000000000004fd0000000000000cd20000000000008f80000000000006fd0000000000000dffbbbbbbbb40000fffffffffff800"};
+const TPL = {}; for (const k in TPL_HEX) TPL[k] = Float32Array.from(TPL_HEX[k], ch => parseInt(ch, 16) / 15);
+/*READER*/
+// Wordfeud screenshot reader: pure pixel processing, no AI. Works in a browser and in node.
+const WF = {};
+WF.TN = 16; // template size
+WF.locate = function (img) {
+  const { d, w, h } = img, L = new Float32Array(w * h);
+  for (let i = 0, j = 0; i < L.length; i++, j += 4) L[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+  const m = new Float32Array(h);
+  for (let y = 0; y < h; y++) { let s = 0; for (let x = 0; x < w; x++) s += L[y * w + x]; m[y] = s / w; }
+  const dip = (a, n, p) => { const q = Math.round(p); if (q < 5 || q > n - 6) return 0;
+    return (a[q - 5] + a[q + 5]) / 2 - a[q]; };
+  let best = { s: -1e9 };
+  const c0 = w / 15;
+  for (let c = c0 * 0.96; c <= c0 * 1.04; c += 0.05)
+    for (let y0 = 5; y0 + 15 * c < h - 5; y0++) {
+      let s = 0; for (let k = 0; k <= 15; k++) s += Math.min(dip(m, h, y0 + k * c), 80);
+      if (s > best.s) best = { s, y0, c };
+    }
+  const { y0, c } = best, cm = new Float32Array(w);
+  const ya = Math.round(y0), yb = Math.round(y0 + 15 * c);
+  for (let x = 0; x < w; x++) { let s = 0; for (let y = ya; y < yb; y++) s += L[y * w + x]; cm[x] = s / (yb - ya); }
+  let bx = { s: -1e9, x0: 0 };
+  for (let x0 = -c / 2; x0 <= c / 2; x0 += 0.5) {
+    let s = 0; for (let k = 0; k <= 15; k++) s += Math.min(dip(cm, w, x0 + k * c), 80);
+    if (s > bx.s) bx = { s, x0 };
+  }
+  return { L, x0: bx.x0, y0, c, score: best.s };
+};
+// Dark-pixel mask of a box, split into connected parts; returns the letter's parts and whether a point value was found.
+WF.glyph = function (L, w, h, bx, by, bw, bh) {
+  bx = Math.round(bx); by = Math.round(by); bw = Math.round(bw); bh = Math.round(bh);
+  const mask = new Uint8Array(bw * bh);
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+    const X = bx + x, Y = by + y;
+    mask[y * bw + x] = X >= 0 && Y >= 0 && X < w && Y < h && L[Y * w + X] < 110 ? 1 : 0;
+  }
+  const lab = new Int32Array(bw * bh), parts = [];
+  for (let i = 0; i < mask.length; i++) {
+    if (!mask[i] || lab[i]) continue;
+    const id = parts.length + 1, st = [i]; lab[i] = id;
+    const p = { id, n: 0, x1: bw, y1: bh, x2: 0, y2: 0, edge: false };
+    while (st.length) {
+      const q = st.pop(), x = q % bw, y = (q - x) / bw; p.n++;
+      if (x < p.x1) p.x1 = x; if (x > p.x2) p.x2 = x; if (y < p.y1) p.y1 = y; if (y > p.y2) p.y2 = y;
+      if (x === 0 || y === 0 || x === bw - 1 || y === bh - 1) p.edge = true;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= bw || ny >= bh) continue;
+        const ni = ny * bw + nx; if (mask[ni] && !lab[ni]) { lab[ni] = id; st.push(ni); }
+      }
+    }
+    parts.push(p);
+  }
+  let digit = false; const keep = [];
+  for (const p of parts) {
+    if (p.edge || p.n < bw * bh * 0.004) continue;
+    const cx = (p.x1 + p.x2) / 2 / bw, cy = (p.y1 + p.y2) / 2 / bh, ph = (p.y2 - p.y1 + 1) / bh;
+    if (cx > 0.66 && cy < 0.38 && ph < 0.36) { digit = true; continue; }
+    keep.push(p);
+  }
+  if (!keep.length) return { digit, vec: null };
+  let x1 = bw, y1 = bh, x2 = 0, y2 = 0; const ids = new Set(keep.map(p => p.id));
+  for (const p of keep) { x1 = Math.min(x1, p.x1); y1 = Math.min(y1, p.y1); x2 = Math.max(x2, p.x2); y2 = Math.max(y2, p.y2); }
+  // Scale by height to TN, keep the aspect ratio, centre horizontally.
+  const N = WF.TN, gh = y2 - y1 + 1, gw = x2 - x1 + 1, sc = gh / N, vec = new Float32Array(N * N), cnt = new Float32Array(N * N);
+  const offx = (N - gw / sc) / 2;
+  for (let y = y1; y <= y2; y++) for (let x = x1; x <= x2; x++) {
+    const tx = Math.floor((x - x1) / sc + offx), ty = Math.min(N - 1, Math.floor((y - y1) / sc));
+    if (tx < 0 || tx >= N) continue;
+    cnt[ty * N + tx]++; if (ids.has(lab[y * bw + x])) vec[ty * N + tx]++;
+  }
+  for (let i = 0; i < vec.length; i++) vec[i] = cnt[i] ? vec[i] / cnt[i] : 0;
+  return { digit, vec, aspect: gw / gh, relh: gh / bh };
+};
+WF.match = function (vec, templates) {
+  let best = null, second = -1;
+  for (const k in templates) {
+    const t = templates[k]; let ab = 0, aa = 0, bb = 0;
+    for (let i = 0; i < vec.length; i++) { ab += vec[i] * t[i]; aa += vec[i] * vec[i]; bb += t[i] * t[i]; }
+    const s = ab / Math.sqrt(aa * bb + 1e-9);
+    if (!best || s > best.s) { second = best ? best.s : -1; best = { k, s }; } else if (s > second) second = s;
+  }
+  return { letter: best.k, score: best.s, margin: best.s - second };
+};
+WF.isTile = function (L, w, h, bx, by, bw, bh) {
+  let n = 0, t = 0;
+  for (let y = Math.round(by); y < by + bh; y += 2) for (let x = Math.round(bx); x < bx + bw; x += 2) {
+    if (x < 0 || y < 0 || x >= w || y >= h) continue; t++; if (L[y * w + x] > 165) n++;
+  }
+  return t > 0 && n / t > 0.55;
+};
+WF.cells = function (img) {
+  const g = WF.locate(img), { L, x0, y0, c } = g, out = [];
+  for (let r = 0; r < 15; r++) for (let q = 0; q < 15; q++) {
+    const bx = x0 + q * c + c * 0.06, by = y0 + r * c + c * 0.06, s = c * 0.88;
+    if (!WF.isTile(L, img.w, img.h, bx, by, s, s)) { out.push(null); continue; }
+    out.push(WF.glyph(L, img.w, img.h, bx, by, s, s));
+  }
+  return { g, cells: out };
+};
+
+WF.rack = function (img, g) {
+  const { L, c } = g, w = img.w, h = img.h, frac = new Float32Array(h), tiles = [];
+  let best = null, run = null;
+  for (let y = Math.round(g.y0 + 15.3 * c); y < h; y++) {
+    let n = 0; for (let x = 0; x < w; x++) if (L[y * w + x] > 200) n++;
+    if (n / w > 0.08) { if (!run) run = { a: y, n: 0 }; run.b = y; run.n += n; }
+    else if (run) { const hh = run.b - run.a + 1; if (hh > 1.2 * c && hh < 3.2 * c && (!best || run.n > best.n)) best = run; run = null; }
+  }
+  if (!best) return tiles;
+  let a = -1;
+  for (let x = 0; x <= w; x++) {
+    let n = 0; if (x < w) for (let y = best.a; y <= best.b; y++) if (L[y * w + x] > 200) n++;
+    const on = n / (best.b - best.a + 1) > 0.15;
+    if (on && a < 0) a = x;
+    if (!on && a >= 0) { if (x - a > c) tiles.push(WF.glyph(L, w, h, a, best.a, x - a, best.b - best.a + 1)); a = -1; }
+  }
+  return tiles;
+};
+WF.read = function (img, templates) {
+  const { g, cells } = WF.cells(img), board = [], unsure = [];
+  cells.forEach((cell, i) => {
+    if (!cell || !cell.vec) { board.push(""); if (cell) unsure.push(i); return; }
+    const r = WF.match(cell.vec, templates);
+    board.push(cell.digit ? r.letter : r.letter.toLowerCase());
+    if (r.score < 0.8 || r.margin < 0.03) unsure.push(i);
+  });
+  const rack = WF.rack(img, g).map(t => t.vec ? WF.match(t.vec, templates).letter : "?").join("").slice(0, 7);
+  return { board, rack, unsure, found: g.score > 300 && board.filter(Boolean).length > 0, g };
+};
+/*END READER*/
+let before = null;
+function status(msg, bad) { const el = $('scanStatus'); el.textContent = msg; el.className = bad ? 'warn' : 'hint'; }
+async function scanFile(file) {
+  status('Reading the screenshot.');
+  let r;
+  try {
+    const bmp = await createImageBitmap(file), cv = document.createElement('canvas');
+    cv.width = bmp.width; cv.height = bmp.height;
+    const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(bmp, 0, 0);
+    r = WF.read({ d: ctx.getImageData(0, 0, cv.width, cv.height).data, w: cv.width, h: cv.height }, TPL);
+  } catch (e) { return status('This file could not be opened as a picture. Use a PNG or JPG screenshot.', true); }
+  if (!r.found) return status('No Wordfeud board was found in this picture. Use a full, uncropped phone screenshot of the game, held upright, in the dark theme.', true);
+  before = JSON.stringify(state);
+  state.board = r.board; state.rack = r.rack; unsure = new Set(r.unsure);
+  $('rack').value = state.rack; cur = -1; save(); render();
+  $('undo').hidden = false;
+  const n = r.board.filter(Boolean).length, over = Object.values(remaining(state.board, state.rack)).some(v => v < 0);
+  let msg = 'Read ' + n + ' tiles from the board and ' + (r.rack ? 'the rack ' + r.rack : 'no rack letters') + '.';
+  if (unsure.size) msg += ' ' + unsure.size + ' squares have an orange edge because the reader was not sure about them.';
+  if (over) msg += ' Some letters appear too often, so at least one square was misread.';
+  status(msg + ' Compare the board below with your game before you trust the count.', over || unsure.size > 0);
+}
+$('shot').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) scanFile(f); });
+document.addEventListener('paste', e => {
+  const f = [...(e.clipboardData ? e.clipboardData.files : [])].find(x => x.type.startsWith('image/'));
+  if (f) { e.preventDefault(); scanFile(f); }
+});
+$('undo').addEventListener('click', () => {
+  if (!before) return;
+  state = JSON.parse(before); before = null; unsure = new Set(); $('undo').hidden = true;
+  $('rack').value = state.rack; cur = -1; save(); render(); status('Your previous board is back.');
+});
+
+window.claude?.hot?.snapshot(() => state);
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+</script>
+</body>
+</html>
